@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monitoring PLTS - ESP32 - Kelompok 1</title>
+<meta name="claude:search" content="Dashboard monitoring panel surya berbasis ESP32. Menampilkan radiasi, suhu, kelembapan, dan curah hujan beserta grafik 60 data terakhir. Membaca data dari ThingSpeak, mirip dashboard IoT cuaca.">
+<style>
+  :root {
+    --bg: #eef2f5;
+    --panel: #ffffff;
+    --ink: #14213d;
+    --muted: #5b6b7f;
+    --line: #d3dce5;
+    --sun: #e8960c;
+    --heat: #c2462f;
+    --hum: #1f8a8a;
+    --rain: #2b6cb0;
+    --ok: #2f855a;
+    --bad: #c2462f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1a2b;
+      --panel: #16243a;
+      --ink: #e8eef6;
+      --muted: #9fb0c5;
+      --line: #2a3b55;
+      --sun: #f5b13d;
+      --heat: #ef7d66;
+      --hum: #4fc1c1;
+      --rain: #6aa8ea;
+      --ok: #5fc08a;
+      --bad: #ef7d66;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: Bahnschrift, "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
+  h1 small { display: block; font-size: .85rem; font-weight: 400; color: var(--muted); }
+  .status { font-size: .9rem; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); }
+  .dot.bad { background: var(--bad); }
+
+
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .brand img { width: 56px; height: 56px; border-radius: 50%; flex: none; }
+  .brand .org { font-size: .8rem; color: var(--muted); margin-top: 2px; }
+  footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); font-size: .88rem; color: var(--muted); }
+  footer strong { color: var(--ink); font-weight: 600; }
+  footer ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  footer li { padding: 1px 0; }
+  .top { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .top { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+
+  .sun { text-align: center; }
+  .sun svg { width: 100%; max-width: 340px; height: auto; }
+  .gauge-bg { fill: none; stroke: var(--line); stroke-width: 14; stroke-linecap: round; }
+  .gauge-fg { fill: none; stroke: var(--sun); stroke-width: 14; stroke-linecap: round; transition: stroke-dashoffset .8s ease; }
+  .sun .num { font-size: 3.4rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: -78px; position: relative; }
+  .sun .unit { color: var(--muted); font-size: 1rem; }
+  .sun .sub { color: var(--muted); font-size: .9rem; margin-top: 6px; }
+
+  .rows { display: flex; flex-direction: column; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: none; }
+  .row:first-child { padding-top: 0; }
+  .row .name { font-size: .95rem; }
+  .row .name span { display: block; color: var(--muted); font-size: .8rem; }
+  .row .val { font-size: 1.9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .row .val small { font-size: .9rem; font-weight: 400; color: var(--muted); margin-left: 4px; }
+  #r-suhu .val { color: var(--heat); }
+  #r-rh .val { color: var(--hum); }
+  #r-hujan .val { color: var(--rain); }
+
+  .notice { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: .92rem; }
+  .notice.warn { border-color: var(--bad); color: var(--bad); }
+
+  .chart-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+  .chart-head h2 { font-size: 1rem; margin: 0; font-weight: 600; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tabs button {
+    font: inherit; font-size: .85rem; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer;
+  }
+  .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .tabs button:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--rain); outline-offset: 2px; }
+  #chart { width: 100%; height: auto; display: block; }
+  #chart text { fill: var(--muted); font-size: 11px; font-family: inherit; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+
+  details { margin-top: 16px; }
+  summary { cursor: pointer; font-size: .95rem; padding: 4px 0; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
+  input, select {
+    font: inherit; font-size: .95rem; padding: 8px 10px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  }
+  .btn { font: inherit; padding: 9px 16px; border-radius: 6px; border: none; background: var(--ink); color: var(--panel); cursor: pointer; align-self: end; }
+  .hint { font-size: .82rem; color: var(--muted); margin: 10px 0 0; max-width: 70ch; }
+  @media (prefers-reduced-motion: reduce) { .gauge-fg { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <img src="data:image/jpeg;base64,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" alt="Logo Universitas Budi Luhur">
+      <div>
+        <h1>Monitoring panel surya<small>Radiasi, suhu, kelembapan, dan curah hujan</small></h1>
+        <div class="org">Kelompok 1, Teknik Elektro, Universitas Budi Luhur</div>
+      </div>
+    </div>
+    <div class="status"><span class="dot" id="dot"></span><span id="status">Belum terhubung</span></div>
+  </header>
+
+  <div class="top">
+    <section class="panel sun" aria-label="Radiasi matahari">
+      <svg viewBox="0 0 220 125" role="img" aria-label="Penunjuk radiasi">
+        <path class="gauge-bg" d="M 20 110 A 90 90 0 0 1 200 110" pathLength="100"/>
+        <path class="gauge-fg" id="gauge" d="M 20 110 A 90 90 0 0 1 200 110" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+      </svg>
+      <div class="num" id="v-rad">--</div>
+      <div class="unit">W/m²</div>
+      <div class="sub" id="v-lux">Radiasi matahari, batas skala 1200 W/m²</div>
+    </section>
+
+    <section class="panel rows" aria-label="Pembacaan sensor">
+      <div class="row" id="r-suhu"><div class="name">Suhu udara<span>DHT22</span></div><div class="val"><span id="v-suhu">--</span><small>°C</small></div></div>
+      <div class="row" id="r-rh"><div class="name">Kelembapan<span>DHT22</span></div><div class="val"><span id="v-rh">--</span><small>%</small></div></div>
+      <div class="row" id="r-hujan"><div class="name">Curah hujan<span id="v-hujan-sub">Tipping bucket, 0,2 mm per jungkitan</span></div><div class="val"><span id="v-hujan">--</span><small>mm</small></div></div>
+    </section>
+  </div>
+
+  <div class="notice" id="notice">Belum ada data.</div>
+
+  <section class="panel" style="margin-top:16px" aria-label="Grafik">
+    <div class="chart-head">
+      <h2 id="chart-title">Radiasi (60 data terakhir)</h2>
+      <div class="tabs" id="tabs">
+        <button data-k="rad" aria-pressed="true">Radiasi</button>
+        <button data-k="suhu" aria-pressed="false">Suhu</button>
+        <button data-k="rh" aria-pressed="false">Kelembapan</button>
+        <button data-k="hujan" aria-pressed="false">Hujan</button>
+      </div>
+    </div>
+    <svg id="chart" viewBox="0 0 640 230" role="img" aria-label="Grafik data sensor"></svg>
+  </section>
+
+  <details class="panel" id="setting">
+    <summary>Pengaturan sumber data</summary>
+    <div class="form">
+      <label>Channel ID
+        <input id="channel" inputmode="numeric" placeholder="contoh: 1234567">
+      </label>
+      <label>Read API Key
+        <input id="key" placeholder="kosongkan jika channel publik">
+      </label>
+      <button class="btn" id="save">Simpan dan muat data</button>
+    </div>
+    <p class="hint">Urutan field di ThingSpeak harus sama dengan kode ESP32: field1 radiasi (W/m²), field2 suhu (°C), field3 kelembapan (%), field4 curah hujan (mm). Data diperbarui tiap 20 detik. File ini harus dibuka langsung dari komputer atau ponsel (klik dua kali), bukan lewat halaman yang dihosting, supaya bisa mengambil data dari ThingSpeak.</p>
+  </details>
+
+  <footer>
+    <strong>Kelompok 1</strong>, Aplikasi Mikrokontroler
+    <ul>
+      <li>Rido Maulana (2452500032)</li>
+      <li>Dimas Tegar Budianzah (2252500042)</li>
+      <li>Muhammad Azka Gunawan (2452500073)</li>
+    </ul>
+    <div style="margin-top:8px">Program Studi Teknik Elektro, Fakultas Teknik Cerdas dan Berkelanjutan, Universitas Budi Luhur</div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var series = {
+    rad:   { title: "Radiasi", unit: "W/m²", color: "--sun",  dec: 1 },
+    suhu:  { title: "Suhu", unit: "°C", color: "--heat", dec: 1 },
+    rh:    { title: "Kelembapan", unit: "%", color: "--hum",  dec: 1 },
+    hujan: { title: "Curah hujan", unit: "mm", color: "--rain", dec: 1 }
+  };
+  var data = [];
+  var active = "rad";
+  var timer = null;
+  var cfg = { channel: "", key: "" };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  try {
+    var saved = JSON.parse(localStorage.getItem("plts_cfg") || "null");
+    if (saved) cfg = { channel: saved.channel || "", key: saved.key || "" };
+  } catch (e) {}
+
+  $("channel").value = cfg.channel;
+  $("key").value = cfg.key;
+
+  function setStatus(ok, text) {
+    $("dot").className = "dot " + (ok ? "ok" : "bad");
+    $("status").textContent = text;
+  }
+
+  function fmt(v, d) { return (v === null || isNaN(v)) ? "--" : Number(v).toFixed(d); }
+
+  /* ---------- sumber data ---------- */
+  function loadThingSpeak() {
+    if (!cfg.channel) { setStatus(false, "Isi Channel ID dulu"); return; }
+    var url = "https://api.thingspeak.com/channels/" + encodeURIComponent(cfg.channel) +
+              "/feeds.json?results=60" + (cfg.key ? "&api_key=" + encodeURIComponent(cfg.key) : "");
+    fetch(url)
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status + " (cek Channel ID dan API key)");
+        return r.json();
+      })
+      .then(function (j) {
+        data = (j.feeds || []).map(function (f) {
+          return {
+            t: new Date(f.created_at),
+            rad: parseFloat(f.field1),
+            suhu: parseFloat(f.field2),
+            rh: parseFloat(f.field3),
+            hujan: parseFloat(f.field4)
+          };
+        });
+        setStatus(true, "Terhubung ke ThingSpeak");
+        render();
+      })
+      .catch(function (e) {
+        setStatus(false, "Gagal mengambil data: " + e.message);
+      });
+  }
+
+  function start() {
+    clearInterval(timer);
+    data = [];
+    if (!cfg.channel) {
+      setStatus(false, "Belum terhubung");
+      $("notice").textContent = "Isi Channel ID di Pengaturan sumber data, lalu klik Simpan dan muat data.";
+      $("notice").className = "notice";
+      drawChart();
+      return;
+    }
+    loadThingSpeak();
+    timer = setInterval(loadThingSpeak, 20000);
+  }
+
+  /* ---------- tampilan ---------- */
+  function render() {
+    if (!data.length) {
+      $("notice").textContent = "Belum ada data di channel ini. Nyalakan ESP32 dan tunggu pengiriman pertama.";
+      $("notice").className = "notice";
+      drawChart();
+      return;
+    }
+    var last = data[data.length - 1];
+    var prev = data.length > 1 ? data[data.length - 2] : null;
+
+    $("v-rad").textContent = fmt(last.rad, 0);
+    $("v-suhu").textContent = fmt(last.suhu, 1);
+    $("v-rh").textContent = fmt(last.rh, 0);
+    $("v-hujan").textContent = fmt(last.hujan, 1);
+    $("v-lux").textContent = "Radiasi matahari, batas skala 1200 W/m²";
+    var pct = Math.min(100, Math.max(0, (last.rad || 0) / 1200 * 100));
+    $("gauge").setAttribute("stroke-dashoffset", String(100 - pct));
+
+    var pesan = [];
+    var bahaya = false;
+    if (last.suhu >= 45) { pesan.push("Suhu tinggi (" + fmt(last.suhu, 1) + " °C), efisiensi panel bisa turun."); bahaya = true; }
+    if (prev && last.hujan > prev.hujan) { pesan.push("Hujan terdeteksi, naik " + fmt(last.hujan - prev.hujan, 1) + " mm sejak data sebelumnya."); }
+    if (!pesan.length) pesan.push("Kondisi normal. Data terakhir pukul " + last.t.toLocaleTimeString("id-ID") + ".");
+    $("notice").textContent = pesan.join(" ");
+    $("notice").className = "notice" + (bahaya ? " warn" : "");
+
+    drawChart();
+  }
+
+  function drawChart() {
+    var s = series[active];
+    var svg = $("chart");
+    var pts = data.filter(function (d) { return !isNaN(d[active]); });
+    $("chart-title").textContent = s.title + " (" + s.unit + "), " + pts.length + " data terakhir";
+    if (pts.length < 2) {
+      svg.innerHTML = '<text x="320" y="115" text-anchor="middle">Data belum cukup untuk grafik</text>';
+      return;
+    }
+    var W = 640, H = 230, L = 46, R = 12, T = 12, B = 28;
+    var vals = pts.map(function (p) { return p[active]; });
+    var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    if (max - min < 1) { max = min + 1; }
+    var pad = (max - min) * 0.1; min -= pad; max += pad;
+    if (active === "rad" || active === "hujan") min = Math.max(0, min);
+    var color = getComputedStyle(document.documentElement).getPropertyValue(s.color);
+    var line = getComputedStyle(document.documentElement).getPropertyValue("--line");
+    var x = function (i) { return L + i / (pts.length - 1) * (W - L - R); };
+    var y = function (v) { return T + (1 - (v - min) / (max - min)) * (H - T - B); };
+
+    var out = "";
+    for (var g = 0; g <= 3; g++) {
+      var gv = min + (max - min) * g / 3;
+      var gy = y(gv);
+      out += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + gy + '" y2="' + gy + '" stroke="' + line + '" stroke-width="1"/>';
+      out += '<text x="' + (L - 6) + '" y="' + (gy + 4) + '" text-anchor="end">' + gv.toFixed(s.dec === 0 ? 0 : 1) + '</text>';
+    }
+    var d = pts.map(function (p, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[active]).toFixed(1); }).join(" ");
+    out += '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round"/>';
+    var tf = function (dt) { return dt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }); };
+    out += '<text x="' + L + '" y="' + (H - 8) + '">' + tf(pts[0].t) + '</text>';
+    out += '<text x="' + (W - R) + '" y="' + (H - 8) + '" text-anchor="end">' + tf(pts[pts.length - 1].t) + '</text>';
+    svg.innerHTML = out;
+  }
+
+  /* ---------- event ---------- */
+  $("tabs").addEventListener("click", function (e) {
+    var k = e.target.getAttribute("data-k");
+    if (!k) return;
+    active = k;
+    Array.prototype.forEach.call($("tabs").children, function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-k") === k ? "true" : "false");
+    });
+    drawChart();
+  });
+
+  $("save").addEventListener("click", function () {
+    cfg = { channel: $("channel").value.trim(), key: $("key").value.trim() };
+    try { localStorage.setItem("plts_cfg", JSON.stringify(cfg)); } catch (e) {}
+    start();
+  });
+
+  $("setting").open = !cfg.channel;
+  start();
+})();
+</script>
+</body>
+</html>
